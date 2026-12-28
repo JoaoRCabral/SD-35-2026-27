@@ -30,6 +30,15 @@ public class User {
         }
     }
 
+    public String getPassword() {
+        lock.lock();
+        try {
+            return this.password;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public Set<Integer> getActiveTasks() {
         lock.lock();
         try {

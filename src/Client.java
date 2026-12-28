@@ -9,16 +9,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.net.Socket;
 
 public class Client implements AutoCloseable{
-    private static final byte OP_REGISTER = 1;
-    private static final byte OP_LOGIN = 2;
-    private static final byte OP_SUBMIT_TASK = 3;
-    private static final byte OP_GET_STATUS = 4;
-    private static final byte OP_ADD_AGENT = 5;
-    private static final byte OP_REMOVE_AGENT = 6;
-    private static final byte OP_RESET_WINDOW = 7;
-    private static final byte OP_ADMIN_STATUS = 8;
-    private static final byte STATUS_SUCCESS = 0;
-    private static final byte STATUS_ERROR = 1;
 
     private final Demultiplexer dem;
 
@@ -55,7 +45,7 @@ public class Client implements AutoCloseable{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
 
-        out.writeByte(OP_REGISTER);
+        out.writeByte(OP_CODES.OP_REGISTER);
         out.writeUTF(username);
         out.writeUTF(password);
         out.writeUTF(institution);
@@ -64,7 +54,7 @@ public class Client implements AutoCloseable{
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS){
+        if (status != OP_CODES.STATUS_SUCCESS){
             String msg = in.readUTF();
             System.err.println(msg);
             return false;
@@ -75,16 +65,15 @@ public class Client implements AutoCloseable{
     public boolean login(String username, String password, String institution) throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_LOGIN);
+        out.writeByte(OP_CODES.OP_LOGIN);
         out.writeUTF(username);
         out.writeUTF(password);
-        out.writeUTF(institution);
         out.flush();
 
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS){
+        if (status != OP_CODES.STATUS_SUCCESS){
             String msg = in.readUTF();
             System.err.println(msg);
             return false;
@@ -95,7 +84,7 @@ public class Client implements AutoCloseable{
     public List<String> submitTask(TaskGraph graph, List<String> input) throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_SUBMIT_TASK);
+        out.writeByte(OP_CODES.OP_SUBMIT_TASK);
         graph.serialize(out);
         out.writeInt(input.size());
         for (String s : input){
@@ -106,7 +95,7 @@ public class Client implements AutoCloseable{
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS){
+        if (status != OP_CODES.STATUS_SUCCESS){
             String msg = in.readUTF();
             throw new IOException(msg);
         }
@@ -123,13 +112,13 @@ public class Client implements AutoCloseable{
     public String getStatus() throws IOException, InterruptedException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_GET_STATUS);
+        out.writeByte(OP_CODES.OP_GET_STATUS);
         out.flush();
 
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS) {
+        if (status != OP_CODES.STATUS_SUCCESS) {
             String msg = in.readUTF();
             throw new IOException(msg);
         }
@@ -151,7 +140,7 @@ public class Client implements AutoCloseable{
     public boolean addAgent(String type, String host, int port, int maxConcurrency) throws IOException, InterruptedException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_ADD_AGENT);
+        out.writeByte(OP_CODES.OP_ADD_AGENT);
         out.writeUTF(type);
         out.writeUTF(host);
         out.writeInt(port);
@@ -161,7 +150,7 @@ public class Client implements AutoCloseable{
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS) {
+        if (status != OP_CODES.STATUS_SUCCESS) {
             String msg = in.readUTF();
             System.err.println(msg);
             return false;
@@ -172,14 +161,14 @@ public class Client implements AutoCloseable{
     public boolean removeAgent(int agentId) throws IOException, InterruptedException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_REMOVE_AGENT);
+        out.writeByte(OP_CODES.OP_REMOVE_AGENT);
         out.writeInt(agentId);
         out.flush();
 
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS) {
+        if (status != OP_CODES.STATUS_SUCCESS) {
             String msg = in.readUTF();
             System.err.println(msg);
             return false;
@@ -190,7 +179,7 @@ public class Client implements AutoCloseable{
     public boolean resetWindow(boolean isInstitution, String targetName) throws IOException, InterruptedException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_RESET_WINDOW);
+        out.writeByte(OP_CODES.OP_RESET_WINDOW);
         out.writeBoolean(isInstitution);
         out.writeUTF(targetName);
         out.flush();
@@ -198,7 +187,7 @@ public class Client implements AutoCloseable{
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS) {
+        if (status != OP_CODES.STATUS_SUCCESS) {
             String msg = in.readUTF();
             System.err.println(msg);
             return false;
@@ -209,13 +198,13 @@ public class Client implements AutoCloseable{
     public String getAdminStatus() throws IOException, InterruptedException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
-        out.writeByte(OP_ADMIN_STATUS);
+        out.writeByte(OP_CODES.OP_ADMIN_STATUS);
         out.flush();
 
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != STATUS_SUCCESS) {
+        if (status != OP_CODES.STATUS_SUCCESS) {
             String msg = in.readUTF();
             throw new IOException(msg);
         }

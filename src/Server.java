@@ -1,5 +1,51 @@
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.HashMap;
+import java.util.LinkedList;
+import java.util.Map;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
-class UserManager {}
+class UserManager {
+    public Map<String,User> users;
+    public Map<String,Integer> institutions;
+
+    public int tokens_per_step;
+    public int l_client;
+    public int l_institution;
+
+    UserManager(int T, int Lc, int Li) {
+        this.tokens_per_step = T;
+        this.l_client = Lc;
+        this.l_institution = Li;
+        this.users = new HashMap<String,User>();
+        this.institutions = new HashMap<String,Integer>();
+    }
+
+    public void registerAdmin(String username, String password) {
+        this.registerUser(username, password, "admins");
+    }
+
+    public void registerUser(String username, String password, String institution) {
+        if(this.users.containsKey(username)) return;
+        if(!this.institutions.containsKey(institution)) this.institutions.put(institution,0);
+        User user = new User(username, password, institution);
+        this.users.put(username,user);
+    }
+
+    public User login(String username, String password) {
+        if(!this.users.containsKey(username)) return null;
+        User user = this.users.get(username);
+        if(user.getPassword().equals(password)) return user;
+        else return null;
+    }
+}
+
 class AgentManager {}
 
 
@@ -12,6 +58,7 @@ class AgentManager {}
  * - writeLoop: retira respostas da fila de saída (outQueue) e envia-as pelo socket,
  *   garantindo que apenas esta thread escreve no socket e que clientes lentos não bloqueiam o servidor.
  */
+
 class ServerWorker {
     private final TaggedConnection connection;
     private final UserManager userManager;
@@ -31,7 +78,7 @@ class ServerWorker {
 
     public void start() {
         new Thread(this::writeLoop).start();
-        new Thread(this::readLoop).start();  
+        new Thread(this::readLoop).start();
     }
 
     public void sendReply(int tag, byte[] data) {
@@ -74,6 +121,47 @@ class ServerWorker {
 
                 DataInputStream in = new DataInputStream(new ByteArrayInputStream(frame.data));
                 byte opcode = in.readByte();
+
+                switch(opcode) {
+                    case OP_CODES.OP_REGISTER:
+                        String username = in.readUTF();
+                        String password = in.readUTF();
+                        String institution = in.readUTF();
+                        this.userManager.registerUser(username,password,institution);
+                        break;
+                        
+                    case OP_CODES.OP_LOGIN:
+                        username = in.readUTF();
+                        password = in.readUTF();
+                        this.authenticatedUser = this.userManager.login(username, password);
+                        break;
+
+                    case OP_CODES.OP_SUBMIT_TASK:
+                        TaskGraph graph = TaskGraph.deserialize(in);
+                        graph.
+
+
+                        out.writeInt(input.size());
+                        for (String s : input){
+                            out.writeUTF(s);
+                        }
+                        break;
+
+                    case OP_CODES.OP_GET_STATUS:
+                        break;
+
+                    case OP_CODES.OP_ADD_AGENT:
+                        break;
+
+                    case OP_CODES.OP_REMOVE_AGENT:
+                        break;
+
+                    case OP_CODES.OP_RESET_WINDOW:
+                        break;
+
+                    case OP_CODES.OP_ADMIN_STATUS:
+                        break;
+                }
 
                 // @TODO: tratar opcodes aqui (ex: Login, Registo, Submeter Tarefa)
                 // Se for uma tarefa demorada, lanças: new Thread(() -> ...).start();
