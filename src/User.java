@@ -5,7 +5,7 @@ import java.util.concurrent.locks.*;
 public class User {
     private final String username;
     private final String password;
-    private final String institution;
+    private final Institution institution;
     
     private int consumedTokens;
     private Set<Integer> activeTasks;
@@ -13,7 +13,7 @@ public class User {
     private ReentrantLock lock = new ReentrantLock();
     private Condition tokensReset = lock.newCondition();
     
-    public User(String username, String password, String institution) {
+    public User(String username, String password, Institution institution) {
         this.username = username;
         this.password = password;
         this.institution = institution;
@@ -39,7 +39,7 @@ public class User {
         }
     }
 
-    public String getInstitution() {
+    public Institution getInstitution() {
         lock.lock();
         try {
             return this.institution;
