@@ -39,6 +39,15 @@ public class User {
         }
     }
 
+    public String getInstitution() {
+        lock.lock();
+        try {
+            return this.institution;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public Set<Integer> getActiveTasks() {
         lock.lock();
         try {

@@ -68,6 +68,7 @@ public class Client implements AutoCloseable{
         out.writeByte(OP_CODES.OP_LOGIN);
         out.writeUTF(username);
         out.writeUTF(password);
+        out.writeUTF(institution);
         out.flush();
 
         byte[] reply = request(baos.toByteArray());
