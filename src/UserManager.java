@@ -1,7 +1,12 @@
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-class UserManager {
+public class UserManager {
+    private int task_counter;
+
     private final Map<String,User> users;
     private final Map<String,Institution> institutions;
 
@@ -15,6 +20,24 @@ class UserManager {
         this.l_institution = Li;
         this.users = new HashMap<String,User>();
         this.institutions = new HashMap<String,Institution>();
+        this.task_counter = 0;
+    }
+
+    UserManager(int task_counter, Map<String,User> users, Map<String,Institution> institutions, int T, int Lc, int Li) {
+        this.tokens_per_step = T;
+        this.l_client = Lc;
+        this.l_institution = Li;
+        this.users = users;
+        this.institutions = institutions;
+        this.task_counter = task_counter;
+    }
+
+    public int get_task_counter() {
+        return this.task_counter++;
+    }
+
+    public void set_task_counter(int counter) {
+        this.task_counter = counter;
     }
 
     public int get_tokens_per_step() {
@@ -69,5 +92,45 @@ class UserManager {
         if(!this.users.containsKey(target_name)) return false;
         this.users.get(target_name).resetTokens();
         return true;
+    }
+
+    public void serialize(DataOutputStream out) throws IOException {
+        out.writeInt(this.task_counter);
+
+        out.writeInt(this.users.size());
+        for (User u : this.users.values())
+            u.serialize(out);
+        out.writeInt(this.institutions.size());
+        for (Institution i : this.institutions.values())
+            i.serialize(out);
+
+        out.writeInt(this.tokens_per_step);
+        out.writeInt(this.l_client);
+        out.writeInt(this.l_institution);
+    }
+
+    public static UserManager deserialize(DataInputStream in) throws IOException {
+        int task_counter = in.readInt();
+
+        int users_size = in.readInt();
+        Map<String, User> users = new HashMap<>();
+        for (int i = 0; i < users_size; i++){
+            User u = User.deserialize(in);
+            users.put(u.getUsername(), u);
+        }
+
+        int institutions_size = in.readInt();
+        Map<String, Institution> institutions = new HashMap<>();
+        for (int i = 0; i < institutions_size; i++){
+            Institution ins = Institution.deserialize(in);
+            institutions.put(ins.getName(), ins);
+        }
+
+        
+        int tokens_per_step = in.readInt();
+        int l_client = in.readInt();
+        int l_institution = in.readInt();
+        
+        return new UserManager(task_counter,users, institutions, tokens_per_step, l_client, l_institution);
     }
 }

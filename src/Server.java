@@ -1,4 +1,3 @@
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -269,6 +268,7 @@ class ServerWorker {
     }
 
     private List<String> do_task(TaskGraph task, List<String> input) {
+        this.authenticatedUser.addActiveTask(this.userManager.get_task_counter());
         Map<Integer, String> steps = task.getNodes();
         List<int[]> edges = task.getEdges();
 
@@ -278,6 +278,9 @@ class ServerWorker {
         List<String> output = null;
         boolean finish = false;
 
+        // Em vez desta javardice talvez seja melhor iniciar uma thread para cada etapa todas de uma vez, e cada etapa fica à espera do número correto de inputs no map inputs com uma condição
+        // quando tiver o número correto de inputs, concatena-os, e faz a etapa e consome os tokens, depois adicionas o output da etapa no sítio certo do map inputs
+
         while(!finish) {
             List<Thread> threads = new ArrayList<Thread>();
             for(int step_id : inputs.keySet()) {
@@ -286,6 +289,7 @@ class ServerWorker {
                     List<String> final_input = this.concat(inputs.get(step_id));
                     inputs.remove(step_id);
 
+                    // consumir tokens do cliente e instituicao algures
                     output = this.agentManager.doStep(step_type,final_input);
                     if(output == null) {
                         finish = true; 
@@ -297,19 +301,31 @@ class ServerWorker {
             }
 
             for(Thread t : threads) t.start();
-            for(Thread t : threads) t.join();
+            for(Thread t : threads)
+                try {
+                    t.join();
+                } catch (Exception ignored) {}
         }
         
-        // this.agentManager.doesAgentExist(steps_type);
         return output;
     }
 
     private boolean addOutput(int step_id, List<String> output, List<int[]> edges, Map<Integer,List<List<String>>> inputs) {
-        // TODO Auto-generated method stub
+        boolean added = false;
+        for(int[] edge : edges) {
+            if(edge[0] == step_id) {
+                added = true;
+                if(!inputs.containsKey(edge[1])) inputs.put(edge[1],new ArrayList<List<String> >());
+                inputs.get(edge[1]).add(output);
+            }
+        }
+        return added;
     }
 
     private List<String> concat(List<List<String>> list) {
-        // TODO Auto-generated method stub
+        List<String> res = new ArrayList<String>();
+        for(List<String> ls : list) res.addAll(ls);
+        return res;
     }
 
     private void close() {

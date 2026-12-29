@@ -33,6 +33,15 @@ public class User {
         this.activeTasks = new HashSet<Integer>(activeTasks);
     }
 
+    public String getUsername() {
+        lock.lock();
+        try {
+            return this.username;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     public int getConsumedTokens() {
         lock.lock();
         try {
