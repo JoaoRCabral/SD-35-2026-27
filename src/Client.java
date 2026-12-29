@@ -110,7 +110,7 @@ public class Client implements AutoCloseable{
         }
     }
 
-    public String getStatus() throws IOException, InterruptedException {
+    public String getStatus() throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
         out.writeByte(OP_CODES.OP_GET_STATUS);
@@ -124,21 +124,19 @@ public class Client implements AutoCloseable{
             throw new IOException(msg);
         }
 
-        int clientTokens = in.readInt();
+        int tokensPerStep = in.readInt();
         int clientLimit = in.readInt();
-        int instTokens = in.readInt();
         int instLimit = in.readInt();
+        User user = User.deserialize(in);
+        Institution inst = Institution.deserialize(in);
 
-        int numActiveTasks = in.readInt();
-        List<Integer> activeTasks = new ArrayList<>();
-        for (int i = 0; i < numActiveTasks; i++) {
-            activeTasks.add(in.readInt());
-        }
-
-        return "Tokens cliente: " + clientTokens + "/" + clientLimit + "\nTokens instituicao: " + instTokens + "/" + instLimit + "\nTarefas ativas: " + activeTasks;
+        return "Tokens por etapa: " + tokensPerStep
+            + "\nTokens cliente: " + user.getConsumedTokens() + "/" + clientLimit
+            + "\nTokens instituicao (" + inst.getName() + "): " + inst.getConsumedTokens() + "/" + instLimit
+            + "\nTarefas ativas: " + user.getActiveTasks();
     }
 
-    public boolean addAgent(String type, String host, int port, int maxConcurrency) throws IOException, InterruptedException {
+    public boolean addAgent(String type, String host, int port, int maxConcurrency) throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
         out.writeByte(OP_CODES.OP_ADD_AGENT);
@@ -159,7 +157,7 @@ public class Client implements AutoCloseable{
         return true;
     }
 
-    public boolean removeAgent(int agentId) throws IOException, InterruptedException {
+    public boolean removeAgent(int agentId) throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
         out.writeByte(OP_CODES.OP_REMOVE_AGENT);
@@ -177,7 +175,7 @@ public class Client implements AutoCloseable{
         return true;
     }
 
-    public boolean resetWindow(boolean isInstitution, String targetName) throws IOException, InterruptedException {
+    public boolean resetWindow(boolean isInstitution, String targetName) throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
         out.writeByte(OP_CODES.OP_RESET_WINDOW);
@@ -196,7 +194,7 @@ public class Client implements AutoCloseable{
         return true;
     }
 
-    public String getAdminStatus() throws IOException, InterruptedException {
+    public String getAdminStatus() throws IOException, InterruptedException{
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
         out.writeByte(OP_CODES.OP_ADMIN_STATUS);
@@ -205,32 +203,37 @@ public class Client implements AutoCloseable{
         byte[] reply = request(baos.toByteArray());
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
         byte status = in.readByte();
-        if (status != OP_CODES.STATUS_SUCCESS) {
+        if (status != OP_CODES.STATUS_SUCCESS){
             String msg = in.readUTF();
             throw new IOException(msg);
         }
 
-        int numAgents = in.readInt();
+        UserManager um = UserManager.deserialize(in);
+        AgentManager am = AgentManager.deserialize(in);
+
         StringBuilder sb = new StringBuilder();
-        sb.append("Agentes registados (").append(numAgents).append("):\n");
-        for (int i = 0; i < numAgents; i++) {
-            int id = in.readInt();
-            String type = in.readUTF();
-            String host = in.readUTF();
-            int port = in.readInt();
-            int active = in.readInt();
-            int max = in.readInt();
-            boolean removing = in.readBoolean();
-            
-            sb.append("ID ").append(id)
-              .append(" - ").append(type)
-              .append(" (").append(host).append(":").append(port).append(")")
-              .append(" execucao: ").append(active).append("/").append(max);
-            if (removing) {
-                sb.append(" [a remover]");
-            }
-            sb.append("\n");
+        sb.append("Tokens por etapa: ").append(um.get_tokens_per_step()).append("\n");
+        sb.append("Limite por cliente: ").append(um.get_l_client()).append("\n");
+        sb.append("Limite por instituicao: ").append(um.get_l_institution()).append("\n");
+        
+        sb.append("\nUtilizadores:\n");
+        for (User u : um.getUsers().values()) {
+            sb.append("- ").append(u.getUsername())
+              .append(" (").append(u.getInstitution()).append(")")
+              .append(" | tokens: ").append(u.getConsumedTokens())
+              .append(" | tarefas ativas: ").append(u.getActiveTasks())
+              .append("\n");
         }
+
+        sb.append("\nInstituicoes:\n");
+        for (Institution inst : um.getInstitutions().values()){
+            sb.append("- ").append(inst.getName())
+              .append(" | tokens: ").append(inst.getConsumedTokens())
+              .append("\n");
+        }
+
+        sb.append("\nAgentes:\n").append(am.toString());
+
         return sb.toString();
     }
 }
