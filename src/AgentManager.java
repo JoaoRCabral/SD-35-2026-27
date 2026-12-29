@@ -35,6 +35,7 @@ public class AgentManager {
         List<Integer> agent_ids = this.step_types.get(step_type);
         Agent a = null;
         boolean foundAvailable = false;
+        
         for(int id : agent_ids) {
             a = this.agents.get(id);
             if(a.isAvailable()) {

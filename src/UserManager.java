@@ -52,6 +52,14 @@ public class UserManager {
         return this.l_institution;
     }
 
+    public Map<String, User> getUsers() {
+        return new HashMap<>(this.users);
+    }
+
+    public Map<String, Institution> getInstitutions() {
+        return new HashMap<>(this.institutions);
+    }
+
     public Institution getInstitution(String institution) {
         return this.institutions.get(institution);
     }

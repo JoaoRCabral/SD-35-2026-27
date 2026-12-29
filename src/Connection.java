@@ -31,7 +31,6 @@ public class Connection {
         for(int i = 0;i < output_size;i++)
             output.add(in.readUTF());
         return output;
-
     }
 
     public boolean isAvailable() {

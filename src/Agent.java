@@ -106,6 +106,7 @@ public class Agent {
             List<String> output = c.receive();
             c.setAvailable();
             this.activeConns--;
+            this.hasAvailableConnections.signalAll();
             if(this.closing) c.close();
             return output;
         } finally {

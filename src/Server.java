@@ -268,7 +268,9 @@ class ServerWorker {
     }
 
     private List<String> do_task(TaskGraph task, List<String> input) {
-        this.authenticatedUser.addActiveTask(this.userManager.get_task_counter());
+        int task_id = this.userManager.get_task_counter();
+        this.authenticatedUser.addActiveTask(task_id);
+
         Map<Integer, String> steps = task.getNodes();
         List<int[]> edges = task.getEdges();
 
@@ -281,33 +283,33 @@ class ServerWorker {
         // Em vez desta javardice talvez seja melhor iniciar uma thread para cada etapa todas de uma vez, e cada etapa fica à espera do número correto de inputs no map inputs com uma condição
         // quando tiver o número correto de inputs, concatena-os, e faz a etapa e consome os tokens, depois adicionas o output da etapa no sítio certo do map inputs
 
-        while(!finish) {
-            List<Thread> threads = new ArrayList<Thread>();
-            for(int step_id : inputs.keySet()) {
-                threads.add(new Thread(() -> {
+        for(int step_id : steps.keySet()) {
+                new Thread(() -> {
                     String step_type = steps.get(step_id);
+
+                    while(inputs.get(step_id).size() < this.numInputs(step_id,edges)) {
+                        // condicao de espera
+                    }
+
                     List<String> final_input = this.concat(inputs.get(step_id));
-                    inputs.remove(step_id);
 
                     // consumir tokens do cliente e instituicao algures
                     output = this.agentManager.doStep(step_type,final_input);
-                    if(output == null) {
-                        finish = true; 
-                        return;
-                    }
+                    if(output == null) return; // fazer alguma coisa para terminar a tarefa e retornar null
 
-                    finish = this.addOutput(step_id,output,edges,inputs);
-                }));
-            }
+                    this.addOutput(step_id,output,edges,inputs);
 
-            for(Thread t : threads) t.start();
-            for(Thread t : threads)
-                try {
-                    t.join();
-                } catch (Exception ignored) {}
+                    // acordar threads da condicao de espera
+                }).start();
         }
         
+        // esperar pelas threads terminarem para finalizar a tarefa com join
+        this.authenticatedUser.removeActiveTask(task_id);
         return output;
+    }
+
+    private int numInputs(int step_id, List<int[]> edges) {
+        
     }
 
     private boolean addOutput(int step_id, List<String> output, List<int[]> edges, Map<Integer,List<List<String>>> inputs) {
