@@ -1,53 +1,19 @@
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
-
-class UserManager {
-    public Map<String,User> users;
-    public Map<String,Integer> institutions;
-
-    public int tokens_per_step;
-    public int l_client;
-    public int l_institution;
-
-    UserManager(int T, int Lc, int Li) {
-        this.tokens_per_step = T;
-        this.l_client = Lc;
-        this.l_institution = Li;
-        this.users = new HashMap<String,User>();
-        this.institutions = new HashMap<String,Integer>();
-    }
-
-    public void registerAdmin(String username, String password) {
-        this.registerUser(username, password, "admins");
-    }
-
-    public void registerUser(String username, String password, String institution) {
-        if(this.users.containsKey(username)) return;
-        if(!this.institutions.containsKey(institution)) this.institutions.put(institution,0);
-        User user = new User(username, password, institution);
-        this.users.put(username,user);
-    }
-
-    public User login(String username, String password) {
-        if(!this.users.containsKey(username)) return null;
-        User user = this.users.get(username);
-        if(user.getPassword().equals(password)) return user;
-        else return null;
-    }
-}
-
-class AgentManager {}
-
 
 /**
  * Gere a sessão de um cliente ligado ao servidor através de uma TaggedConnection.
@@ -63,11 +29,13 @@ class ServerWorker {
     private final TaggedConnection connection;
     private final UserManager userManager;
     private final AgentManager agentManager;
+
     private User authenticatedUser = null;
 
     private final LinkedList<TaggedConnection.Frame> outQueue = new LinkedList<>();
     private final ReentrantLock queueLock = new ReentrantLock();
     private final Condition hasFrames = queueLock.newCondition();
+
     private boolean closed = false;
 
     public ServerWorker(Socket socket, UserManager userManager, AgentManager agentManager) throws IOException {
@@ -77,11 +45,11 @@ class ServerWorker {
     }
 
     public void start() {
-        new Thread(this::writeLoop).start();
-        new Thread(this::readLoop).start();
+        new Thread(() -> this.writeLoop()).start();
+        new Thread(() -> this.readLoop()).start();
     }
 
-    public void sendReply(int tag, byte[] data) {
+    private void sendReply(int tag, byte[] data) {
         queueLock.lock();
         try {
             if (!closed) {
@@ -117,55 +85,9 @@ class ServerWorker {
     private void readLoop() {
         try {
             while (true) {
-                TaggedConnection.Frame frame = connection.receive();
+                TaggedConnection.Frame rcv_frame = connection.receive();
 
-                DataInputStream in = new DataInputStream(new ByteArrayInputStream(frame.data));
-                byte opcode = in.readByte();
-
-                switch(opcode) {
-                    case OP_CODES.OP_REGISTER:
-                        String username = in.readUTF();
-                        String password = in.readUTF();
-                        String institution = in.readUTF();
-                        this.userManager.registerUser(username,password,institution);
-                        break;
-                        
-                    case OP_CODES.OP_LOGIN:
-                        username = in.readUTF();
-                        password = in.readUTF();
-                        this.authenticatedUser = this.userManager.login(username, password);
-                        break;
-
-                    case OP_CODES.OP_SUBMIT_TASK:
-                        TaskGraph graph = TaskGraph.deserialize(in);
-                        graph.
-
-
-                        out.writeInt(input.size());
-                        for (String s : input){
-                            out.writeUTF(s);
-                        }
-                        break;
-
-                    case OP_CODES.OP_GET_STATUS:
-                        break;
-
-                    case OP_CODES.OP_ADD_AGENT:
-                        break;
-
-                    case OP_CODES.OP_REMOVE_AGENT:
-                        break;
-
-                    case OP_CODES.OP_RESET_WINDOW:
-                        break;
-
-                    case OP_CODES.OP_ADMIN_STATUS:
-                        break;
-                }
-
-                // @TODO: tratar opcodes aqui (ex: Login, Registo, Submeter Tarefa)
-                // Se for uma tarefa demorada, lanças: new Thread(() -> ...).start();
-                // E no fim respondes usando: sendReply(frame.tag, responseBytes);
+                new Thread(() -> this.process_frame(rcv_frame)).start();
             }
         } catch (EOFException e) {
             System.out.println("Cliente desligou-se.");
@@ -174,6 +96,220 @@ class ServerWorker {
         } finally {
             close();
         }
+    }
+
+    private void process_frame(TaggedConnection.Frame rcv_frame) {
+        DataInputStream in = new DataInputStream(new ByteArrayInputStream(rcv_frame.data));
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(baos);
+
+        try {
+            byte opcode = in.readByte();
+
+            switch(opcode) {
+                case OP_CODES.OP_REGISTER:
+                    String username = in.readUTF();
+                    String password = in.readUTF();
+                    String institution = in.readUTF();
+
+                    if(institution.equals("admins") && (authenticatedUser == null || !authenticatedUser.isAdmin())) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado em uma conta de administrador!");
+                        break;
+                    }
+
+                    boolean success = this.userManager.registerUser(username,password,institution);
+
+                    if(success)
+                        out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    else {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Registo falhou! Cliente já existe!");
+                    }
+                    break;
+
+                case OP_CODES.OP_LOGIN:
+                    username = in.readUTF();
+                    password = in.readUTF();
+                    institution = in.readUTF();
+
+                    this.authenticatedUser = this.userManager.login(username,password,institution);
+
+                    if(this.authenticatedUser != null)
+                        out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    else {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Autenticação falhou! Credenciais erradas!");
+                    }
+                    break;
+
+                case OP_CODES.OP_SUBMIT_TASK:
+                    if(authenticatedUser == null) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado!");
+                        break;
+                    }
+
+                    TaskGraph task = TaskGraph.deserialize(in);
+                    int input_size = in.readInt();
+                    List<String> input = new ArrayList<String>();
+                    for (int i = 0;i < input_size;i++){
+                        input.add(in.readUTF());
+                    }
+
+                    List<String> output = this.do_task(task,input);
+
+                    if(output != null) {
+                        out.writeByte(OP_CODES.STATUS_SUCCESS);
+                        out.writeInt(output.size());
+                        for (String s : output) {
+                            out.writeUTF(s);
+                        }
+                    } else {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Não foi possível realizar a tarefa!");
+                    }
+                    break;
+
+                case OP_CODES.OP_GET_STATUS:
+                    if(authenticatedUser == null) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado!");
+                        break;
+                    }
+
+                    out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    out.writeInt(this.userManager.get_tokens_per_step());
+                    out.writeInt(this.userManager.get_l_client());
+                    out.writeInt(this.userManager.get_l_institution());
+                    this.authenticatedUser.serialize(out);
+                    this.userManager.getInstitution(this.authenticatedUser.getInstitution()).serialize(out);
+                    break;
+
+                case OP_CODES.OP_ADD_AGENT:
+                    if(authenticatedUser == null || !authenticatedUser.isAdmin()) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado em uma conta de administrador!");
+                        break;
+                    }
+
+                    String type = in.readUTF();
+                    String host = in.readUTF();
+                    int port = in.readInt();
+                    int maxConcurrency = in.readInt();
+
+                    success = this.agentManager.addAgent(type,host,port,maxConcurrency);
+
+                    if(success)
+                        out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    else {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Não foi possível adicionar o agente!");
+                    }
+                    break;
+
+                case OP_CODES.OP_REMOVE_AGENT:
+                    if(authenticatedUser == null || !authenticatedUser.isAdmin()) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado em uma conta de administrador!");
+                        break;
+                    }
+
+                    int agent_id = in.readInt();
+
+                    success = this.agentManager.removeAgent(agent_id);
+
+                    if(success)
+                        out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    else {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Não foi possível remover o agente!");
+                    }
+                    break;
+
+                case OP_CODES.OP_RESET_WINDOW:
+                    if(authenticatedUser == null || !authenticatedUser.isAdmin()) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado em uma conta de administrador!");
+                        break;
+                    }
+
+                    boolean is_institution = in.readBoolean();
+                    String target_name = in.readUTF();
+
+                    success = this.userManager.resetWindow(target_name,is_institution);
+
+                    if(success)
+                        out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    else {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Não foi possível redefinir a janela! Nome de cliente/instituição errado");
+                    }
+                    break;
+
+                case OP_CODES.OP_ADMIN_STATUS:
+                    if(authenticatedUser == null || !authenticatedUser.isAdmin()) {
+                        out.writeByte(OP_CODES.STATUS_ERROR);
+                        out.writeUTF("Erro! Para efetuar esta ação deve estar autenticado em uma conta de administrador!");
+                        break;
+                    }
+
+                    out.writeByte(OP_CODES.STATUS_SUCCESS);
+                    this.userManager.serialize(out);
+                    this.agentManager.serialize(out);
+                    break;
+
+                default:
+                    break;
+            }
+
+            out.flush();
+            this.sendReply(rcv_frame.tag, baos.toByteArray());
+        } catch(IOException ignored) {}
+    }
+
+    private List<String> do_task(TaskGraph task, List<String> input) {
+        Map<Integer, String> steps = task.getNodes();
+        List<int[]> edges = task.getEdges();
+
+        Map<Integer, List<List<String>> > inputs = new HashMap<Integer, List<List<String>> >();
+        inputs.put(task.getEntryNodeID(),new ArrayList<List<String> >());
+        inputs.get(task.getEntryNodeID()).add(input);
+        List<String> output = null;
+        boolean finish = false;
+
+        while(!finish) {
+            List<Thread> threads = new ArrayList<Thread>();
+            for(int step_id : inputs.keySet()) {
+                threads.add(new Thread(() -> {
+                    String step_type = steps.get(step_id);
+                    List<String> final_input = this.concat(inputs.get(step_id));
+                    inputs.remove(step_id);
+
+                    output = this.agentManager.doStep(step_type,final_input);
+                    if(output == null) {
+                        finish = true; 
+                        return;
+                    }
+
+                    finish = this.addOutput(step_id,output,edges,inputs);
+                }));
+            }
+
+            for(Thread t : threads) t.start();
+            for(Thread t : threads) t.join();
+        }
+        
+        // this.agentManager.doesAgentExist(steps_type);
+        return output;
+    }
+
+    private boolean addOutput(int step_id, List<String> output, List<int[]> edges, Map<Integer,List<List<String>>> inputs) {
+        // TODO Auto-generated method stub
+    }
+
+    private List<String> concat(List<List<String>> list) {
+        // TODO Auto-generated method stub
     }
 
     private void close() {
@@ -211,12 +347,12 @@ public class Server {
         UserManager userManager = new UserManager(T, Lc, Li);
         AgentManager agentManager = new AgentManager();
         userManager.registerAdmin("admin", "admin");
-        ServerSocket serverSocket = new ServerSocket(port);
-
-        while (true) {
-            Socket socket = serverSocket.accept();
-            ServerWorker worker = new ServerWorker(socket, userManager, agentManager);
-            worker.start();
+        try (ServerSocket serverSocket = new ServerSocket(port)) {
+            while (true) {
+                Socket socket = serverSocket.accept();
+                ServerWorker worker = new ServerWorker(socket, userManager, agentManager);
+                worker.start();
+            }
         }
     }
 
