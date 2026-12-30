@@ -82,28 +82,38 @@ public class Client implements AutoCloseable{
         return true;
     }
 
-    public List<String> submitTask(TaskGraph graph, List<String> input) throws IOException, InterruptedException{
+    public List<String> submitTask(TaskGraph graph, List<String> input) throws IOException, InterruptedException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(baos);
         out.writeByte(OP_CODES.OP_SUBMIT_TASK);
         graph.serialize(out);
         out.writeInt(input.size());
-        for (String s : input){
+        for (String s : input) {
             out.writeUTF(s);
         }
         out.flush();
 
-        byte[] reply = request(baos.toByteArray());
-        DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
-        byte status = in.readByte();
-        if (status != OP_CODES.STATUS_SUCCESS){
-            String msg = in.readUTF();
-            throw new IOException(msg);
-        }
-        else{
+        int tag = allocateTag();
+        dem.send(tag, baos.toByteArray());
+
+        while (true) {
+            byte[] reply = dem.receive(tag);
+            DataInputStream in = new DataInputStream(new ByteArrayInputStream(reply));
+            byte status = in.readByte();
+
+            if (status == OP_CODES.STATUS_BLOCKED || status == OP_CODES.STATUS_RESUMED) {
+                String msg = in.readUTF();
+                System.out.println("[NOTIFICACAO] " + msg);
+                continue;
+            }
+            if (status != OP_CODES.STATUS_SUCCESS) {
+                String msg = in.readUTF();
+                throw new IOException(msg);
+            }
+
             int outputSize = in.readInt();
             List<String> output = new ArrayList<>();
-            for (int i = 0; i < outputSize; i++){
+            for (int i = 0; i < outputSize; i++) {
                 output.add(in.readUTF());
             }
             return output;
@@ -218,18 +228,12 @@ public class Client implements AutoCloseable{
         
         sb.append("\nUtilizadores:\n");
         for (User u : um.getUsers().values()) {
-            sb.append("- ").append(u.getUsername())
-              .append(" (").append(u.getInstitution()).append(")")
-              .append(" | tokens: ").append(u.getConsumedTokens())
-              .append(" | tarefas ativas: ").append(u.getActiveTasks())
-              .append("\n");
+            sb.append(u.toString()).append("\n");
         }
 
         sb.append("\nInstituicoes:\n");
-        for (Institution inst : um.getInstitutions().values()){
-            sb.append("- ").append(inst.getName())
-              .append(" | tokens: ").append(inst.getConsumedTokens())
-              .append("\n");
+        for (Institution inst : um.getInstitutions().values()) {
+            sb.append(inst.toString()).append("\n");
         }
 
         sb.append("\nAgentes:\n").append(am.toString());

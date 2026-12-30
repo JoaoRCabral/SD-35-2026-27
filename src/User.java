@@ -24,8 +24,7 @@ public class User {
         this.activeTasks = new HashSet<Integer>();
     }
 
-    public User(String username, String password, String institution, int consumedTokens,
-                Set<Integer> activeTasks) {
+    public User(String username, String password, String institution, int consumedTokens, Set<Integer> activeTasks) {
         this.username = username;
         this.password = password;
         this.institution = institution;
@@ -34,12 +33,7 @@ public class User {
     }
 
     public String getUsername() {
-        lock.lock();
-        try {
-            return this.username;
-        } finally {
-            lock.unlock();
-        }
+        return this.username;
     }
 
     public int getConsumedTokens() {
@@ -52,21 +46,11 @@ public class User {
     }
 
     public String getPassword() {
-        lock.lock();
-        try {
-            return this.password;
-        } finally {
-            lock.unlock();
-        }
+        return this.password;
     }
 
     public String getInstitution() {
-        lock.lock();
-        try {
-            return this.institution;
-        } finally {
-            lock.unlock();
-        }
+        return this.institution;
     }
 
     public Set<Integer> getActiveTasks() {
@@ -100,16 +84,21 @@ public class User {
         return this.institution.equals("admins");
     }
 
-    public boolean consumeTokens(int cost, int lc) throws InterruptedException {
+    public void consumeTokens(int cost, int lc, Runnable onBlock, Runnable onResume) throws InterruptedException {
         lock.lock();
         try {
             boolean wasBlocked = false;
             while (this.consumedTokens + cost > lc) {
-                wasBlocked = true;
+                if (!wasBlocked) {
+                    wasBlocked = true;
+                    onBlock.run(); // avisa o cliente antes de dormir
+                }
                 tokensReset.await();
             }
             this.consumedTokens += cost;
-            return wasBlocked;
+            if (wasBlocked) {
+                onResume.run(); // avisa o cliente quando retoma
+            }
         } finally {
             lock.unlock();
         }
@@ -120,6 +109,30 @@ public class User {
         try {
             this.consumedTokens = 0;
             tokensReset.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void refundTokens(int cost) {
+        lock.lock();
+        try {
+            this.consumedTokens -= cost;
+            if (this.consumedTokens < 0) {
+                this.consumedTokens = 0;
+            }
+            tokensReset.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+    @Override
+    public String toString() {
+        lock.lock();
+        try {
+            return "- " + this.username + " (" + this.institution + ")"
+                + " | tokens: " + this.consumedTokens
+                + " | tarefas ativas: " + this.activeTasks;
         } finally {
             lock.unlock();
         }

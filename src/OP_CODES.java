@@ -9,4 +9,6 @@ public class OP_CODES {
     public static final byte OP_ADMIN_STATUS = 8;
     public static final byte STATUS_SUCCESS = 0;
     public static final byte STATUS_ERROR = 1;
+    public static final byte STATUS_BLOCKED = 2;
+    public static final byte STATUS_RESUMED = 3;
 }

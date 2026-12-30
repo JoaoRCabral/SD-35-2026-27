@@ -60,6 +60,17 @@ class ServerWorker {
         }
     }
 
+    private void sendNotification(int tag, byte status, String msg) {
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(baos);
+            out.writeByte(status);
+            out.writeUTF(msg);
+            out.flush();
+            this.sendReply(tag, baos.toByteArray());
+        } catch (IOException ignored) {}
+    }
+
     private void writeLoop() {
         try {
             while (true) {
@@ -156,7 +167,7 @@ class ServerWorker {
                         input.add(in.readUTF());
                     }
 
-                    List<String> output = this.do_task(task,input);
+                    List<String> output = this.do_task(task,input,rcv_frame.tag);
 
                     if(output != null) {
                         out.writeByte(OP_CODES.STATUS_SUCCESS);
@@ -267,49 +278,146 @@ class ServerWorker {
         } catch(IOException ignored) {}
     }
 
-    private List<String> do_task(TaskGraph task, List<String> input) {
+    private List<String> do_task(TaskGraph task, List<String> input, int tag) {
         int task_id = this.userManager.get_task_counter();
         this.authenticatedUser.addActiveTask(task_id);
 
         Map<Integer, String> steps = task.getNodes();
         List<int[]> edges = task.getEdges();
+        int entryId = task.getEntryNodeID();
 
-        Map<Integer, List<List<String>> > inputs = new HashMap<Integer, List<List<String>> >();
-        inputs.put(task.getEntryNodeID(),new ArrayList<List<String> >());
-        inputs.get(task.getEntryNodeID()).add(input);
-        List<String> output = null;
-        boolean finish = false;
+        Map<Integer, List<List<String>>> inputs = new HashMap<>();
+        inputs.put(entryId, new ArrayList<>());
+        inputs.get(entryId).add(input);
 
-        // Em vez desta javardice talvez seja melhor iniciar uma thread para cada etapa todas de uma vez, e cada etapa fica à espera do número correto de inputs no map inputs com uma condição
-        // quando tiver o número correto de inputs, concatena-os, e faz a etapa e consome os tokens, depois adicionas o output da etapa no sítio certo do map inputs
+        ReentrantLock taskLock = new ReentrantLock();
+        Condition newInput = taskLock.newCondition();
 
-        for(int step_id : steps.keySet()) {
-                new Thread(() -> {
-                    String step_type = steps.get(step_id);
+        boolean[] failed = { false };
+        List<String> finalOutput = new ArrayList<>();
+        List<Thread> threads = new ArrayList<>();
 
-                    while(inputs.get(step_id).size() < this.numInputs(step_id,edges)) {
-                        // condicao de espera
+        for (int step_id : steps.keySet()) {
+            Thread t = new Thread(() -> {
+                String step_type = steps.get(step_id);
+
+                int expectedInputs;
+                if (step_id == entryId) {
+                    expectedInputs = 1;
+                } else {
+                    expectedInputs = this.numInputs(step_id, edges);
+                }
+
+                List<String> final_input;
+
+                taskLock.lock();
+                try {
+                    while (!failed[0] && (!inputs.containsKey(step_id) || inputs.get(step_id).size() < expectedInputs)) {
+                        newInput.await();
                     }
+                    if (failed[0]) {
+                        return;
+                    }
+                    final_input = this.concat(inputs.get(step_id));
+                } catch (InterruptedException e) {
+                    failed[0] = true;
+                    newInput.signalAll();
+                    return;
+                } finally {
+                    taskLock.unlock();
+                }
 
-                    List<String> final_input = this.concat(inputs.get(step_id));
+                int cost = this.userManager.get_tokens_per_step();
+                int lc = this.userManager.get_l_client();
+                int li = this.userManager.get_l_institution();
+                Institution inst = this.userManager.getInstitution(this.authenticatedUser.getInstitution());
 
-                    // consumir tokens do cliente e instituicao algures
-                    output = this.agentManager.doStep(step_type,final_input);
-                    if(output == null) return; // fazer alguma coisa para terminar a tarefa e retornar null
+                try {
+                    this.authenticatedUser.consumeTokens( cost, lc,
+                        () -> sendNotification(tag, OP_CODES.STATUS_BLOCKED, "Tarefa " + task_id + " (etapa " + step_id + ") bloqueada: limite de tokens do cliente atingido."),
+                        () -> sendNotification(tag, OP_CODES.STATUS_RESUMED, "Tarefa " + task_id + " (etapa " + step_id + ") retomada (janela do cliente reposta).")
+                    );
+                    inst.consumeTokens( cost, li,
+                        () -> sendNotification(tag, OP_CODES.STATUS_BLOCKED, "Tarefa " + task_id + " (etapa " + step_id + ") bloqueada: limite de tokens da instituicao atingido."),
+                        () -> sendNotification(tag, OP_CODES.STATUS_RESUMED, "Tarefa " + task_id + " (etapa " + step_id + ") retomada (janela da instituicao reposta).")
+                    );
+                } catch (InterruptedException e) {
+                    taskLock.lock();
+                    try {
+                        failed[0] = true;
+                        newInput.signalAll();
+                    } finally {
+                        taskLock.unlock();
+                    }
+                    return;
+                }
 
-                    this.addOutput(step_id,output,edges,inputs);
+                List<String> stepOutput;
+                try {
+                    stepOutput = this.agentManager.doStep(step_type, final_input);
+                } catch (InterruptedException | IOException e) {
+                    this.authenticatedUser.refundTokens(cost);
+                    inst.refundTokens(cost);
+                    taskLock.lock();
+                    try {
+                        failed[0] = true;
+                        newInput.signalAll();
+                    } finally {
+                        taskLock.unlock();
+                    }
+                    return;
+                }
 
-                    // acordar threads da condicao de espera
-                }).start();
+                taskLock.lock();
+                try {
+                    if (stepOutput == null) {
+                        this.authenticatedUser.refundTokens(cost);
+                        inst.refundTokens(cost);
+                        failed[0] = true;
+                    } else {
+                        boolean hasNext = this.addOutput(step_id, stepOutput, edges, inputs);
+                        if (!hasNext) {
+                            finalOutput.addAll(stepOutput);
+                        }
+                    }
+                    newInput.signalAll();
+                } finally {
+                    taskLock.unlock();
+                }
+            });
+            threads.add(t);
+            t.start();
         }
-        
-        // esperar pelas threads terminarem para finalizar a tarefa com join
+
+        for (Thread t : threads) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                taskLock.lock();
+                try {
+                    failed[0] = true;
+                } finally {
+                    taskLock.unlock();
+                }
+            }
+        }
+
         this.authenticatedUser.removeActiveTask(task_id);
-        return output;
+        if (failed[0]) {
+            return null;
+        } else {
+            return finalOutput;
+        }
     }
 
     private int numInputs(int step_id, List<int[]> edges) {
-        
+        int count = 0;
+        for (int[] edge : edges) {
+            if (edge[1] == step_id) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private boolean addOutput(int step_id, List<String> output, List<int[]> edges, Map<Integer,List<List<String>>> inputs) {

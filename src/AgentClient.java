@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.Socket;
 
+public class AgentClient {
 void main(String[] args) throws IOException {
     if (args.length < 2) {
         System.err.println("Uso: java AgentClient.java <host> <porto>");
@@ -44,4 +45,5 @@ void main(String[] args) throws IOException {
         }
     }
     socket.close();
+}
 }

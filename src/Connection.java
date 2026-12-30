@@ -4,15 +4,17 @@ import java.io.IOException;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class Connection {
     private final Socket socket;
     private final DataInputStream in;
     private final DataOutputStream out;
     private boolean isAvailable;
+    private final ReentrantLock lock = new ReentrantLock();
 
     public Connection(String host, int port) throws IOException {
-        this.socket = new Socket(host,port);
+        this.socket = new Socket(host, port);
         this.in = new DataInputStream(this.socket.getInputStream());
         this.out = new DataOutputStream(this.socket.getOutputStream());
         this.isAvailable = true;
@@ -20,7 +22,7 @@ public class Connection {
 
     public void send(List<String> input) throws IOException {
         out.writeInt(input.size());
-        for(String s : input)
+        for (String s : input)
             out.writeUTF(s);
         out.flush();
     }
@@ -28,33 +30,39 @@ public class Connection {
     public List<String> receive() throws IOException {
         int output_size = in.readInt();
         List<String> output = new ArrayList<>();
-        for(int i = 0;i < output_size;i++)
+        for (int i = 0; i < output_size; i++)
             output.add(in.readUTF());
         return output;
     }
 
     public boolean isAvailable() {
-        return this.isAvailable;
+        lock.lock();
+        try {
+            return this.isAvailable;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void setNotAvailable() {
-        this.isAvailable = false;
+        lock.lock();
+        try {
+            this.isAvailable = false;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void setAvailable() {
-        this.isAvailable = true;
+        lock.lock();
+        try {
+            this.isAvailable = true;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void close() throws IOException {
         socket.close();
     }
-
-    public void serialize(DataOutputStream out) throws IOException {
-        
-    }
-
-    public static Connection deserialize(DataInputStream in) throws IOException {
-        
-    }
-
 }

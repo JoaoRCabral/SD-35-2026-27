@@ -1,7 +1,6 @@
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.Condition;
@@ -32,6 +31,18 @@ public class Agent {
         for(int i = 0;i < maxConcurrency;i++) {
             connections.add(new Connection(host,port));
         }
+    }
+
+    // Construtor para desserialização no lado do cliente (não abre sockets)
+    public Agent(int id, String type, String host, int port, int activeConns, int maxConcurrency, boolean closing) {
+        this.id = id;
+        this.type = type;
+        this.host = host;
+        this.port = port;
+        this.activeConns = activeConns;
+        this.maxConcurrency = maxConcurrency;
+        this.closing = closing;
+        this.connections = new ArrayList<>();
     }
 
     public int getId() {
@@ -93,25 +104,34 @@ public class Agent {
     }
 
     public List<String> doStep(List<String> input) throws InterruptedException, IOException {
+        Connection c;
         lock.lock();
         try {
             while (this.activeConns >= this.maxConcurrency && !this.closing) {
                 this.hasAvailableConnections.await();
             }
-            if(this.closing) return null;
-            Connection c = this.getAvailableConn();
+            if (this.closing) return null;
+            c = this.getAvailableConn();
             this.activeConns++;
-            c.send(input);
-            // deve faltar aqui algures uma condicao para nao bloquear o lock enquanto se espera pelo output?
-            List<String> output = c.receive();
-            c.setAvailable();
-            this.activeConns--;
-            this.hasAvailableConnections.signalAll();
-            if(this.closing) c.close();
-            return output;
         } finally {
             lock.unlock();
         }
+        List<String> output;
+        try {
+            c.send(input);
+            output = c.receive();
+        } finally {
+            lock.lock();
+            try {
+                c.setAvailable();
+                this.activeConns--;
+                this.hasAvailableConnections.signalAll();
+                if (this.closing) c.close();
+            } finally {
+                lock.unlock();
+            }
+        }
+        return output;
     }
 
     private Connection getAvailableConn() {
@@ -130,11 +150,29 @@ public class Agent {
     }
 
     public void serialize(DataOutputStream out) throws IOException {
-        
+        lock.lock();
+        try {
+            out.writeInt(this.id);
+            out.writeUTF(this.type);
+            out.writeUTF(this.host);
+            out.writeInt(this.port);
+            out.writeInt(this.activeConns);
+            out.writeInt(this.maxConcurrency);
+            out.writeBoolean(this.closing);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public static Agent deserialize(DataInputStream in) throws IOException {
-        
+        int id = in.readInt();
+        String type = in.readUTF();
+        String host = in.readUTF();
+        int port = in.readInt();
+        int activeConns = in.readInt();
+        int maxConcurrency = in.readInt();
+        boolean closing = in.readBoolean();
+        return new Agent(id, type, host, port, activeConns, maxConcurrency, closing);
     }
 
 }

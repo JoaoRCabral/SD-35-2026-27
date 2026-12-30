@@ -22,12 +22,7 @@ public class Institution {
     }
 
     public String getName() {
-        lock.lock();
-        try {
-            return this.name;
-        } finally {
-            lock.unlock();
-        }
+        return this.name;
     }
 
     public int getConsumedTokens() {
@@ -39,16 +34,21 @@ public class Institution {
         }
     }
 
-    public boolean consumeTokens(int cost, int li) throws InterruptedException {
+    public void consumeTokens(int cost, int li, Runnable onBlock, Runnable onResume) throws InterruptedException {
         lock.lock();
         try {
             boolean wasBlocked = false;
             while (this.consumedTokens + cost > li) {
-                wasBlocked = true;
+                if (!wasBlocked) {
+                    wasBlocked = true;
+                    onBlock.run();
+                }
                 tokensReset.await();
             }
             this.consumedTokens += cost;
-            return wasBlocked;
+            if (wasBlocked) {
+                onResume.run();
+            }
         } finally {
             lock.unlock();
         }
@@ -64,9 +64,37 @@ public class Institution {
         }
     }
 
-    public void serialize(DataOutputStream out) throws IOException{
-        out.writeUTF(this.name);
-        out.writeInt(this.consumedTokens);
+    public void refundTokens(int cost) {
+        lock.lock();
+        try {
+            this.consumedTokens -= cost;
+            if (this.consumedTokens < 0) {
+                this.consumedTokens = 0;
+            }
+            tokensReset.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public String toString() {
+        lock.lock();
+        try {
+            return "- " + this.name + " | tokens: " + this.consumedTokens;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void serialize(DataOutputStream out) throws IOException {
+        lock.lock();
+        try {
+            out.writeUTF(this.name);
+            out.writeInt(this.consumedTokens);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public static Institution deserialize(DataInputStream in) throws IOException{

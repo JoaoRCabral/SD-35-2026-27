@@ -3,6 +3,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class UserManager {
     private int task_counter;
@@ -13,6 +14,8 @@ public class UserManager {
     private final int tokens_per_step;
     private final int l_client;
     private final int l_institution;
+
+    private final ReentrantLock lock = new ReentrantLock();
 
     UserManager(int T, int Lc, int Li) {
         this.tokens_per_step = T;
@@ -33,11 +36,21 @@ public class UserManager {
     }
 
     public int get_task_counter() {
-        return this.task_counter++;
+        lock.lock();
+        try {
+            return this.task_counter++;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public void set_task_counter(int counter) {
-        this.task_counter = counter;
+        lock.lock();
+        try {
+            this.task_counter = counter;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public int get_tokens_per_step() {
@@ -53,15 +66,30 @@ public class UserManager {
     }
 
     public Map<String, User> getUsers() {
-        return new HashMap<>(this.users);
+        lock.lock();
+        try {
+            return new HashMap<>(this.users);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public Map<String, Institution> getInstitutions() {
-        return new HashMap<>(this.institutions);
+        lock.lock();
+        try {
+            return new HashMap<>(this.institutions);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public Institution getInstitution(String institution) {
-        return this.institutions.get(institution);
+        lock.lock();
+        try {
+            return this.institutions.get(institution);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public boolean registerAdmin(String username, String password) {
@@ -69,20 +97,30 @@ public class UserManager {
     }
 
     public boolean registerUser(String username, String password, String institution) {
-        if(this.users.containsKey(username)) return false;
-        if(!this.institutions.containsKey(institution)) {
-            this.institutions.put(institution,new Institution(institution));
+        lock.lock();
+        try {
+            if(this.users.containsKey(username)) return false;
+            if(!this.institutions.containsKey(institution)) {
+                this.institutions.put(institution, new Institution(institution));
+            }
+            User user = new User(username, password, institution);
+            this.users.put(username, user);
+            return true;
+        } finally {
+            lock.unlock();
         }
-        User user = new User(username, password, institution);
-        this.users.put(username,user);
-        return true;
     }
 
     public User login(String username, String password, String institution) {
-        if(!this.users.containsKey(username)) return null;
-        User user = this.users.get(username);
-        if(user.getPassword().equals(password) && user.getInstitution().equals(institution)) return user;
-        else return null;
+        lock.lock();
+        try {
+            if(!this.users.containsKey(username)) return null;
+            User user = this.users.get(username);
+            if(user.getPassword().equals(password) && user.getInstitution().equals(institution)) return user;
+            else return null;
+        } finally {
+            lock.unlock();
+        }
     }
 
     public boolean resetWindow(String target_name, boolean is_institution) {
@@ -91,30 +129,49 @@ public class UserManager {
     }
 
     public boolean resetWindowInstitution(String target_name) {
-        if(!this.institutions.containsKey(target_name)) return false;
-        this.institutions.get(target_name).resetTokens();
+        Institution inst;
+        lock.lock();
+        try {
+            inst = this.institutions.get(target_name);
+        } finally {
+            lock.unlock();
+        }
+        if(inst == null) return false;
+        inst.resetTokens();
         return true;
     }
 
     public boolean resetWindowUser(String target_name) {
-        if(!this.users.containsKey(target_name)) return false;
-        this.users.get(target_name).resetTokens();
+        User user;
+        lock.lock();
+        try {
+            user = this.users.get(target_name);
+        } finally {
+            lock.unlock();
+        }
+        if(user == null) return false;
+        user.resetTokens();
         return true;
     }
 
     public void serialize(DataOutputStream out) throws IOException {
-        out.writeInt(this.task_counter);
+        lock.lock();
+        try {
+            out.writeInt(this.task_counter);
 
-        out.writeInt(this.users.size());
-        for (User u : this.users.values())
-            u.serialize(out);
-        out.writeInt(this.institutions.size());
-        for (Institution i : this.institutions.values())
-            i.serialize(out);
+            out.writeInt(this.users.size());
+            for (User u : this.users.values())
+                u.serialize(out);
+            out.writeInt(this.institutions.size());
+            for (Institution i : this.institutions.values())
+                i.serialize(out);
 
-        out.writeInt(this.tokens_per_step);
-        out.writeInt(this.l_client);
-        out.writeInt(this.l_institution);
+            out.writeInt(this.tokens_per_step);
+            out.writeInt(this.l_client);
+            out.writeInt(this.l_institution);
+        } finally {
+            lock.unlock();
+        }
     }
 
     public static UserManager deserialize(DataInputStream in) throws IOException {
@@ -134,11 +191,10 @@ public class UserManager {
             institutions.put(ins.getName(), ins);
         }
 
-        
         int tokens_per_step = in.readInt();
         int l_client = in.readInt();
         int l_institution = in.readInt();
-        
-        return new UserManager(task_counter,users, institutions, tokens_per_step, l_client, l_institution);
+
+        return new UserManager(task_counter, users, institutions, tokens_per_step, l_client, l_institution);
     }
 }
