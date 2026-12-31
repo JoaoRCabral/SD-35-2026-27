@@ -11,6 +11,8 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -279,10 +281,16 @@ class ServerWorker {
     }
 
     private List<String> do_task(TaskGraph task, List<String> input, int tag) {
+        Map<Integer, String> steps = task.getNodes();
+        for (String stepType : steps.values()) {
+            if (!this.agentManager.agentExists(stepType)) {
+                return null;
+            }
+        }
+
         int task_id = this.userManager.get_task_counter();
         this.authenticatedUser.addActiveTask(task_id);
 
-        Map<Integer, String> steps = task.getNodes();
         List<int[]> edges = task.getEdges();
         int entryId = task.getEntryNodeID();
 
@@ -290,124 +298,112 @@ class ServerWorker {
         inputs.put(entryId, new ArrayList<>());
         inputs.get(entryId).add(input);
 
-        ReentrantLock taskLock = new ReentrantLock();
-        Condition newInput = taskLock.newCondition();
-
-        boolean[] failed = { false };
-        List<String> finalOutput = new ArrayList<>();
-        List<Thread> threads = new ArrayList<>();
-
+        Map<Integer, Integer> expectedInputs = new HashMap<>();
+        Set<Integer> started = new HashSet<>();
         for (int step_id : steps.keySet()) {
-            Thread t = new Thread(() -> {
-                String step_type = steps.get(step_id);
-
-                int expectedInputs;
-                if (step_id == entryId) {
-                    expectedInputs = 1;
-                } else {
-                    expectedInputs = this.numInputs(step_id, edges);
-                }
-
-                List<String> final_input;
-
-                taskLock.lock();
-                try {
-                    while (!failed[0] && (!inputs.containsKey(step_id) || inputs.get(step_id).size() < expectedInputs)) {
-                        newInput.await();
-                    }
-                    if (failed[0]) {
-                        return;
-                    }
-                    final_input = this.concat(inputs.get(step_id));
-                } catch (InterruptedException e) {
-                    failed[0] = true;
-                    newInput.signalAll();
-                    return;
-                } finally {
-                    taskLock.unlock();
-                }
-
-                int cost = this.userManager.get_tokens_per_step();
-                int lc = this.userManager.get_l_client();
-                int li = this.userManager.get_l_institution();
-                Institution inst = this.userManager.getInstitution(this.authenticatedUser.getInstitution());
-
-                try {
-                    this.authenticatedUser.consumeTokens( cost, lc,
-                        () -> sendNotification(tag, OP_CODES.STATUS_BLOCKED, "Tarefa " + task_id + " (etapa " + step_id + ") bloqueada: limite de tokens do cliente atingido."),
-                        () -> sendNotification(tag, OP_CODES.STATUS_RESUMED, "Tarefa " + task_id + " (etapa " + step_id + ") retomada (janela do cliente reposta).")
-                    );
-                    inst.consumeTokens( cost, li,
-                        () -> sendNotification(tag, OP_CODES.STATUS_BLOCKED, "Tarefa " + task_id + " (etapa " + step_id + ") bloqueada: limite de tokens da instituicao atingido."),
-                        () -> sendNotification(tag, OP_CODES.STATUS_RESUMED, "Tarefa " + task_id + " (etapa " + step_id + ") retomada (janela da instituicao reposta).")
-                    );
-                } catch (InterruptedException e) {
-                    taskLock.lock();
-                    try {
-                        failed[0] = true;
-                        newInput.signalAll();
-                    } finally {
-                        taskLock.unlock();
-                    }
-                    return;
-                }
-
-                List<String> stepOutput;
-                try {
-                    stepOutput = this.agentManager.doStep(step_type, final_input);
-                } catch (InterruptedException | IOException e) {
-                    this.authenticatedUser.refundTokens(cost);
-                    inst.refundTokens(cost);
-                    taskLock.lock();
-                    try {
-                        failed[0] = true;
-                        newInput.signalAll();
-                    } finally {
-                        taskLock.unlock();
-                    }
-                    return;
-                }
-
-                taskLock.lock();
-                try {
-                    if (stepOutput == null) {
-                        this.authenticatedUser.refundTokens(cost);
-                        inst.refundTokens(cost);
-                        failed[0] = true;
-                    } else {
-                        boolean hasNext = this.addOutput(step_id, stepOutput, edges, inputs);
-                        if (!hasNext) {
-                            finalOutput.addAll(stepOutput);
-                        }
-                    }
-                    newInput.signalAll();
-                } finally {
-                    taskLock.unlock();
-                }
-            });
-            threads.add(t);
-            t.start();
+            expectedInputs.put(step_id, step_id == entryId ? 1 : this.numInputs(step_id, edges));
         }
 
-        for (Thread t : threads) {
-            try {
-                t.join();
-            } catch (InterruptedException e) {
-                taskLock.lock();
-                try {
-                    failed[0] = true;
-                } finally {
-                    taskLock.unlock();
+        ReentrantLock taskLock = new ReentrantLock();
+        Condition stateChanged = taskLock.newCondition();
+
+        boolean[] failed = { false };
+        int[] finishedCount = { 0 };
+        int totalSteps = steps.size();
+        List<String> finalOutput = new ArrayList<>();
+
+        taskLock.lock();
+        try {
+            while (!failed[0] && finishedCount[0] < totalSteps) {
+                for (int step_id : steps.keySet()) {
+                    if (!started.contains(step_id) && inputs.containsKey(step_id) && inputs.get(step_id).size() >= expectedInputs.get(step_id)) {
+                        started.add(step_id);
+                        String step_type = steps.get(step_id);
+                        List<String> final_input = this.concat(inputs.get(step_id));
+
+                        Thread t = new Thread(() -> {
+                            int cost = this.userManager.get_tokens_per_step();
+                            int lc = this.userManager.get_l_client();
+                            int li = this.userManager.get_l_institution();
+                            Institution inst = this.userManager.getInstitution(this.authenticatedUser.getInstitution());
+
+                            boolean userCharged = false;
+                            try {
+                                this.authenticatedUser.consumeTokens(cost, lc,
+                                    () -> sendNotification(tag, OP_CODES.STATUS_BLOCKED, "Tarefa " + task_id + " (etapa " + step_id + ") bloqueada: limite de tokens do cliente atingido."),
+                                    () -> sendNotification(tag, OP_CODES.STATUS_RESUMED, "Tarefa " + task_id + " (etapa " + step_id + ") retomada (janela do cliente reposta).")
+                                );
+                                userCharged = true;
+                                inst.consumeTokens(cost, li,
+                                    () -> sendNotification(tag, OP_CODES.STATUS_BLOCKED, "Tarefa " + task_id + " (etapa " + step_id + ") bloqueada: limite de tokens da instituicao atingido."),
+                                    () -> sendNotification(tag, OP_CODES.STATUS_RESUMED, "Tarefa " + task_id + " (etapa " + step_id + ") retomada (janela da instituicao reposta).")
+                                );
+                            } catch (InterruptedException e) {
+                                if (userCharged) {
+                                    this.authenticatedUser.refundTokens(cost);
+                                }
+                                taskLock.lock();
+                                try {
+                                    failed[0] = true;
+                                    finishedCount[0]++;
+                                    stateChanged.signal();
+                                } finally {
+                                    taskLock.unlock();
+                                }
+                                return;
+                            }
+
+                            List<String> stepOutput;
+                            try {
+                                stepOutput = this.agentManager.doStep(step_type, final_input);
+                            } catch (InterruptedException | IOException e) {
+                                this.authenticatedUser.refundTokens(cost);
+                                inst.refundTokens(cost);
+                                taskLock.lock();
+                                try {
+                                    failed[0] = true;
+                                    finishedCount[0]++;
+                                    stateChanged.signal();
+                                } finally {
+                                    taskLock.unlock();
+                                }
+                                return;
+                            }
+
+                            taskLock.lock();
+                            try {
+                                if (stepOutput == null) {
+                                    this.authenticatedUser.refundTokens(cost);
+                                    inst.refundTokens(cost);
+                                    failed[0] = true;
+                                } else {
+                                    boolean hasNext = this.addOutput(step_id, stepOutput, edges, inputs);
+                                    if (!hasNext) {
+                                        finalOutput.addAll(stepOutput);
+                                    }
+                                }
+                                finishedCount[0]++;
+                                stateChanged.signal();
+                            } finally {
+                                taskLock.unlock();
+                            }
+                        });
+                        t.start();
+                    }
+                }
+
+                if (!failed[0] && finishedCount[0] < totalSteps) {
+                    stateChanged.await();
                 }
             }
+        } catch (InterruptedException e) {
+            failed[0] = true;
+        } finally {
+            taskLock.unlock();
         }
 
         this.authenticatedUser.removeActiveTask(task_id);
-        if (failed[0]) {
-            return null;
-        } else {
-            return finalOutput;
-        }
+        return failed[0] ? null : finalOutput;
     }
 
     private int numInputs(int step_id, List<int[]> edges) {

@@ -18,6 +18,7 @@ public class Agent {
 
     private ReentrantLock lock = new ReentrantLock();
     private Condition hasAvailableConnections = lock.newCondition();
+    private Condition allConnsDone = lock.newCondition();
 
     public Agent(int id, String type, String host, int port, int maxConcurrency) throws IOException {
         this.id = id;
@@ -94,10 +95,20 @@ public class Agent {
         lock.lock();
         try {
             this.closing = true;
-            for(Connection c : this.connections) {
-                if(c.isAvailable()) c.close();
-            }
+            // Acorda todas as threads que estavam à espera de conexão livre neste agente
             this.hasAvailableConnections.signalAll();
+
+            // Fecha as conexões que já estão livres
+            for (Connection c : this.connections) {
+                if (c.isAvailable()) c.close();
+            }
+
+            // Espera até que os RPCs em curso terminem todos
+            while (this.activeConns > 0) {
+                try {
+                    this.allConnsDone.await();
+                } catch (InterruptedException ignored) {}
+            }
         } finally {
             lock.unlock();
         }
@@ -125,8 +136,14 @@ public class Agent {
             try {
                 c.setAvailable();
                 this.activeConns--;
-                this.hasAvailableConnections.signalAll();
-                if (this.closing) c.close();
+                if (this.closing) {
+                    c.close();
+                    if (this.activeConns == 0) {
+                        this.allConnsDone.signal();
+                    }
+                } else {
+                    this.hasAvailableConnections.signal();
+                }
             } finally {
                 lock.unlock();
             }

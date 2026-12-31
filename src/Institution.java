@@ -71,7 +71,7 @@ public class Institution {
             if (this.consumedTokens < 0) {
                 this.consumedTokens = 0;
             }
-            tokensReset.signalAll();
+            tokensReset.signal();
         } finally {
             lock.unlock();
         }
