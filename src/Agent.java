@@ -34,7 +34,6 @@ public class Agent {
         }
     }
 
-    // Construtor para desserialização no lado do cliente (não abre sockets)
     public Agent(int id, String type, String host, int port, int activeConns, int maxConcurrency, boolean closing) {
         this.id = id;
         this.type = type;
@@ -95,15 +94,12 @@ public class Agent {
         lock.lock();
         try {
             this.closing = true;
-            // Acorda todas as threads que estavam à espera de conexão livre neste agente
             this.hasAvailableConnections.signalAll();
 
-            // Fecha as conexões que já estão livres
             for (Connection c : this.connections) {
                 if (c.isAvailable()) c.close();
             }
 
-            // Espera até que os RPCs em curso terminem todos
             while (this.activeConns > 0) {
                 try {
                     this.allConnsDone.await();

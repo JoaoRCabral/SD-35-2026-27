@@ -46,13 +46,12 @@ public class Demultiplexer implements AutoCloseable {
                     try {
                         Entry e = get(frame.tag);
                         e.queue.add(frame.data);
-                        e.condition.signal(); // Acorda uma thread que esteja à espera desta tag
+                        e.condition.signal();
                     } finally {
                         lock.unlock();
                     }
                 }
             } catch (IOException e) {
-                // Caso ocorra um erro de I/O (ex: socket fechado), guarda a exceção e acorda todas as threads
                 lock.lock();
                 try {
                     this.exception = e;
@@ -76,7 +75,6 @@ public class Demultiplexer implements AutoCloseable {
         lock.lock();
         try {
             Entry e = get(tag);
-            // Enquanto não houver mensagens para esta tag e não tiver ocorrido erro na conexão
             while (e.queue.isEmpty() && exception == null) {
                 e.condition.await();
             }

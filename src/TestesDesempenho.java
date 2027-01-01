@@ -15,19 +15,16 @@ public class TestesDesempenho {
         System.out.println("=== A preparar ambiente (Admin + Agentes A, B e C) ===");
         try (Client admin = new Client(HOST, PORT)) {
             admin.login("admin", "admin", "admins");
-            // Adiciona agentes caso ainda nao estejam registados
             admin.addAgent("A", HOST, 9001, 4);
             admin.addAgent("B", HOST, 9002, 4);
             admin.addAgent("C", HOST, 9003, 4);
         }
 
-        // 1. Diferentes tipos de operacoes (ex.: 10 clientes durante 5 segundos)
         System.out.println("\n=== 1. CARGAS DE TRABALHO (10 clientes, 5s cada) ===");
         runWorkload("SO_LEITURA (getStatus)", 10, 5000, "READ");
         runWorkload("MISTO (70% getStatus / 30% submitTask)", 10, 5000, "MIXED");
         runWorkload("DAG (A -> {B,C} -> A)", 10, 5000, "DAG");
 
-        // 2. Escalabilidade (aumento do numero de clientes)
         System.out.println("\n=== 2. ESCALABILIDADE (MISTO, 5s por patamar) ===");
         int[] clientCounts = {1, 2, 5, 10, 20};
         for (int n : clientCounts) {
@@ -86,7 +83,6 @@ public class TestesDesempenho {
                             } else if (mode.equals("DAG")) {
                                 c.submitTask(dagDiamond, List.of("payload-" + iter));
                             } else {
-                                // MIXED: 70% getStatus, 30% submitTask
                                 if (iter % 10 < 7) {
                                     c.getStatus();
                                 } else {

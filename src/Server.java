@@ -16,15 +16,6 @@ import java.util.Set;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
-/**
- * Gere a sessão de um cliente ligado ao servidor através de uma TaggedConnection.
- * 
- * Orquestra a comunicação de forma assíncrona usando duas threads dedicadas por cliente:
- * - readLoop: lê continuamente pedidos com tags únicas, despacha operações rápidas na hora
- *   e lança threads auxiliares para executar tarefas demoradas sem bloquear a leitura.
- * - writeLoop: retira respostas da fila de saída (outQueue) e envia-as pelo socket,
- *   garantindo que apenas esta thread escreve no socket e que clientes lentos não bloqueiam o servidor.
- */
 
 class ServerWorker {
     private final TaggedConnection connection;
